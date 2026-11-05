@@ -66,7 +66,7 @@ Any extra columns from an input CSV/Parquet (e.g. metadata) are carried through 
 
 ## Sample data
 
-A shared test set lives in `sample_data/` so every milestone's "done when" checks run against the same files. The images are **not committed**; `scripts/make_sample_data.py` downloads and generates them, which keeps binaries out of the repo and lets anyone rebuild the set with one command.
+A shared test set lives in `sample_data/` so every milestone's "done when" checks run against the same files. The images in `sample_data/example_pension_files/` are **committed**, so everyone tests against the same files; `scripts/make_sample_data.py` can rebuild the set with one command.
 
 **Source:** page images from the NARA Revolutionary War pension files, read from the Hugging Face dataset [`RevolutionCrossroads/nara_revolutionary_war_pension_files`](https://huggingface.co/datasets/RevolutionCrossroads/nara_revolutionary_war_pension_files). Only four columns are read (`NAID`, `pageObjectId`, `pageNumber`, `pageImageURL`), so the large text columns are never downloaded. The images themselves are fetched from the NARA URLs in `pageImageURL`.
 
@@ -84,20 +84,20 @@ python scripts/make_sample_data.py --samples 50 --example # mixed sizes and form
 | `--example` | off | Resize each image so its longest side is a random value from 500 to 1000 px, and save it as a randomly chosen `.jpg`, `.png`, `.tif`, or `.jp2`. Also writes `example_manifest.csv`. |
 | `--workers` | `8` | Parallel download threads. |
 
-Paths are resolved relative to the repo root (the script's parent's parent), so the script can be run from any directory. Sampling uses a fixed seed (`42`), and in `--example` mode each image's size and format are seeded from its `pageObjectId`, so rebuilding with the same flags gives the same files. The script does not clear old outputs: if you rebuild with a smaller `--samples` or switch modes, delete `sample_data/images/` first so stale images don't linger.
+Paths are resolved relative to the repo root (the script's parent's parent), so the script can be run from any directory. Sampling uses a fixed seed (`42`), and in `--example` mode each image's size and format are seeded from its `pageObjectId`, so rebuilding with the same flags gives the same files. The script does not clear old outputs: if you rebuild with a smaller `--samples` or switch modes, delete `sample_data/example_pension_files/` first so stale images don't linger.
 
 The script's dependencies (`polars`, `huggingface_hub`, `requests`, `pillow`) are only needed to build the sample data; `polars` and `huggingface_hub` are not dependencies of the `atlas_prep` package.
 
-The only committed files are the script and `sample_data/README.md`.
+Committed: the script, `sample_data/README.md`, `sample_data/catalog.csv`, `sample_data/example_manifest.csv`, and `sample_data/example_pension_files/`.
 
 **Layout after running the script**
 
 ```
 sample_data/
 ├── README.md               # committed: data source, license notes, how to rebuild
-├── images/                 # generated: one file per sampled page, named <pageObjectId>.<ext>
-├── catalog.csv             # generated: the sampled rows, table input for image_parquet
-└── example_manifest.csv    # generated only with --example
+├── example_pension_files/  # committed example set: one file per sampled page, named <pageObjectId>.<ext>
+├── catalog.csv             # committed: the sampled rows, table input for image_parquet
+└── example_manifest.csv    # committed; written by --example
 ```
 
 **`catalog.csv` contents** (one row per sampled page; first pages come first, then the other pages)
@@ -105,7 +105,7 @@ sample_data/
 | Column | Contents |
 |---|---|
 | `NAID` | NARA identifier of the pension file the page belongs to. Several pages can share one `NAID`. |
-| `pageObjectId` | Unique id of the page. Also the file name stem in `sample_data/images/`. |
+| `pageObjectId` | Unique id of the page. Also the file name stem in `sample_data/example_pension_files/`. |
 | `pageImageURL` | Public URL of the full-size page image. All rows are URLs; there are no local paths. |
 | `first_page` | `yes` if the page is the first page of its file, otherwise `no`. Use it to confirm that metadata carries through to the viewer and to compare against `cluster`. |
 
@@ -114,7 +114,7 @@ sample_data/
 | Column | Contents |
 |---|---|
 | `pageObjectId` | Page id, matching `catalog.csv`. |
-| `filename` | File written to `sample_data/images/`. |
+| `filename` | File written to `sample_data/example_pension_files/`. |
 | `format` | `jpg`, `png`, `tif`, or `jp2`. |
 | `targetSize` | The randomly chosen longest side, 500–1000 px. |
 | `width`, `height` | Actual saved dimensions. These can be smaller than `targetSize` if the source image was smaller, since images are never upscaled. |
@@ -125,14 +125,14 @@ sample_data/
 - **`--example` mode** gives a directory of mixed formats (JPEG, PNG, LZW-compressed TIFF, lossy JPEG 2000) at sizes above 512 px, so `image_parquet` actually has to decode each format and downscale.
 - **Clustering check:** the two sampled sets (first pages vs. other pages) are the only built-in grouping. First pages of pension files often share a layout (for example, a jacket or cover sheet), so they may gather in their own region, but this is a weaker signal than visually distinct categories. Treat `first_page` vs. `cluster` as a rough sanity check, not a pass/fail test. With the default 500 per set, there are more than enough points for UMAP's 15 neighbors and HDBSCAN's minimum cluster size.
 
-**Edge cases not generated by the script.** The script does not create broken files, 16-bit or multi-page TIFFs, grayscale/RGBA images, very small images, local paths, or dead URLs. All saved images are 8-bit RGB. To check those behaviors in `image_parquet`, make the files by hand in a scratch folder under `out/`, for example `head -c 20000 sample_data/images/<some>.jpg > out/edge/truncated.jpg` and a text file renamed to `out/edge/not_an_image.jpg`.
+**Edge cases not generated by the script.** The script does not create broken files, 16-bit or multi-page TIFFs, grayscale/RGBA images, very small images, local paths, or dead URLs. All saved images are 8-bit RGB. To check those behaviors in `image_parquet`, make the files by hand in a scratch folder under `out/`, for example `head -c 20000 sample_data/example_pension_files/<some>.jpg > out/edge/truncated.jpg` and a text file renamed to `out/edge/not_an_image.jpg`.
 
-**Git hygiene:** add these to `.gitignore`: `sample_data/images/`, `sample_data/catalog.csv`, `sample_data/example_manifest.csv`, `out/`, `*.parquet`, `*.png` outputs at the repo root, and `thumbs/`. Put real or large datasets anywhere outside the repo.
+**Git hygiene:** add these to `.gitignore`: `out/`, `*.parquet`, `*.png` outputs at the repo root, and `thumbs/`. Put real or large datasets anywhere outside the repo.
 
 **Standard test runs** (used by the milestone checks):
 
 ```bash
-atlas_prep image_parquet sample_data/images -o out/images.parquet --thumbnail-dir out/thumbs
+atlas_prep image_parquet sample_data/example_pension_files -o out/images.parquet --thumbnail-dir out/thumbs
 atlas_prep image_parquet sample_data/catalog.csv --image-column pageImageURL -o out/catalog.parquet
 atlas_prep image_cluster_map out/atlas_export.parquet -o out/map.png
 atlas_prep image_embed_onnx out/images.parquet -o out/embedded.parquet
@@ -193,8 +193,8 @@ atlas_prep/
 
 - [ ] `atlas_prep --help` lists the four subcommands.
 - [ ] `atlas_prep image_parquet --help` (and the others) run without error, even though they do nothing yet.
-- [ ] `python scripts/make_sample_data.py --samples 50` builds `sample_data/images/` and `sample_data/catalog.csv` as described in the Sample data section, and `git status` stays clean afterward.
-- [ ] `python scripts/make_sample_data.py --samples 50 --example` also writes `sample_data/example_manifest.csv`, and `sample_data/images/` contains a mix of `.jpg`, `.png`, `.tif`, and `.jp2` files.
+- [ ] `python scripts/make_sample_data.py --samples 50` builds `sample_data/example_pension_files/` and `sample_data/catalog.csv` as described in the Sample data section, and `git status` stays clean afterward.
+- [ ] `python scripts/make_sample_data.py --samples 50 --example` also writes `sample_data/example_manifest.csv`, and `sample_data/example_pension_files/` contains a mix of `.jpg`, `.png`, `.tif`, and `.jp2` files.
 
 ---
 
@@ -247,7 +247,7 @@ atlas_prep image_parquet ./photos -o images.parquet --thumbnail-dir ./thumbs
 
 **Done when**
 
-- [ ] `sample_data/images/` built with `--example` (a mix of JPG, PNG, JP2, and TIFF) produces a Parquet with one row per image, all resized to at most 512 px.
+- [ ] `sample_data/example_pension_files/` built with `--example` (a mix of JPG, PNG, JP2, and TIFF) produces a Parquet with one row per image, all resized to at most 512 px.
 - [ ] `sample_data/catalog.csv` with `--image-column pageImageURL` works, and `NAID`, `pageObjectId`, and `first_page` appear in the output.
 - [ ] A deliberately broken file (made by hand; see Sample data) is skipped with a warning.
 - [ ] `--thumbnail-dir` writes viewable JPEGs.

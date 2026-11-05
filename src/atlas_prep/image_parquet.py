@@ -1,24 +1,20 @@
-#!/usr/bin/env python3
-"""
-Convert a directory of images into a single Parquet file for Apple's Embedding Atlas.
-Requires: pip install pyvips pyarrow
-(Also requires the libvips shared library installed on your system, e.g., `brew install vips` or `apt install libvips`)
-"""
+"""Convert a directory of images into a single Parquet file for Apple's Embedding Atlas.
 
-import argparse
+Requires the libvips shared library on your system (e.g. `brew install vips` or
+`apt install libvips`) plus the `pyvips` Python package.
+"""
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 from typing import Iterator, Optional, Tuple
 
-import os
-os.environ.setdefault("VIPS_CONCURRENCY", "1")  # must be set before importing pyvips
-
-import pyvips
-
 import pyarrow as pa
 import pyarrow.parquet as pq
+import typer
+
+os.environ.setdefault("VIPS_CONCURRENCY", "1")  # must be set before importing pyvips
 
 SUPPORTED_EXTENSIONS = {".jp2", ".j2k", ".tif", ".tiff", ".jpg", ".jpeg", ".png"}
 
@@ -52,6 +48,8 @@ def process_single_image(
     Downscale an image and encode it as an in-memory JPEG buffer.
     Returns (relative_filename, jpeg_bytes) or None if processing fails.
     """
+    import pyvips  # lazy: keeps `--help` working without libvips installed
+
     try:
         # thumbnail() decodes and shrinks in one pass (shrink-on-load), saving RAM and CPU
         thumb = pyvips.Image.thumbnail(str(path), max_dim, height=max_dim)
@@ -73,74 +71,44 @@ def process_single_image(
         return None
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Convert images to an Embedding Atlas Parquet file."
-    )
-    parser.add_argument(
-        "image_dir",
-        type=Path,
-        help="Input directory containing images (.jp2, .j2k, .tif, .tiff, .jpg, .jpeg, .png).",
-    )
-    parser.add_argument(
-        "output_parquet",
-        type=Path,
-        help="Destination .parquet file path.",
-    )
-    parser.add_argument(
-        "--max-dimension",
-        type=int,
-        default=512,
-        help="Max width or height for thumbnails (default: 512).",
-    )
-    parser.add_argument(
-        "--chunk-size",
-        type=int,
-        default=250,
-        help="Number of records per Parquet row group flush (default: 250).",
-    )
-    parser.add_argument(
-        "--num-workers",
-        type=int,
-        default=4,
-        help="Worker threads for concurrent image processing (default: 4).",
-    )
-    parser.add_argument(
-        "--jpg-q",
-        type=int,
-        default=80,
-        help="JPEG quality factor 1-100 (default: 80).",
-    )
-    return parser.parse_args()
+def run(
+    image_dir: Path = typer.Argument(
+        ..., help="Input directory containing images (.jp2, .j2k, .tif, .tiff, .jpg, .jpeg, .png)."
+    ),
+    output_parquet: Path = typer.Option(..., "--output", "-o", help="Destination .parquet file path."),
+    max_dimension: int = typer.Option(512, help="Max width or height for thumbnails."),
+    chunk_size: int = typer.Option(250, help="Number of records per Parquet row group flush."),
+    num_workers: int = typer.Option(4, help="Worker threads for concurrent image processing."),
+    jpg_q: int = typer.Option(80, help="JPEG quality factor 1-100."),
+) -> None:
+    """Convert a directory of images into a Parquet file with a resized JPEG image column."""
+    if not image_dir.is_dir():
+        typer.echo(f"Error: Input directory does not exist: {image_dir}", err=True)
+        raise typer.Exit(1)
 
+    if not (1 <= jpg_q <= 100):
+        typer.echo("Error: --jpg-q must be between 1 and 100.", err=True)
+        raise typer.Exit(1)
 
-def main() -> None:
-    args = parse_args()
-
-    if not args.image_dir.is_dir():
-        sys.exit(f"Error: Input directory does not exist: {args.image_dir}")
-
-    if not (1 <= args.jpg_q <= 100):
-        sys.exit("Error: --jpg-q must be between 1 and 100.")
-
-    image_paths = find_images(args.image_dir)
+    image_paths = find_images(image_dir)
     total_found = len(image_paths)
     if total_found == 0:
-        sys.exit(f"No supported images found in {args.image_dir}")
+        typer.echo(f"No supported images found in {image_dir}", err=True)
+        raise typer.Exit(1)
 
-    print(f"Found {total_found} images. Processing with {args.num_workers} workers...")
-    args.output_parquet.parent.mkdir(parents=True, exist_ok=True)
+    typer.echo(f"Found {total_found} images. Processing with {num_workers} workers...")
+    output_parquet.parent.mkdir(parents=True, exist_ok=True)
 
     written_count = 0
     skipped_count = 0
 
     def worker_fn(p: Path) -> Optional[Tuple[str, bytes]]:
-        return process_single_image(p, args.image_dir, args.max_dimension, args.jpg_q)
+        return process_single_image(p, image_dir, max_dimension, jpg_q)
 
     # Stream batches through the thread pool and flush each chunk to Parquet
-    with pq.ParquetWriter(args.output_parquet, SCHEMA, compression="snappy") as writer:
-        with ThreadPoolExecutor(max_workers=args.num_workers) as pool:
-            for chunk_paths in batched(image_paths, args.chunk_size):
+    with pq.ParquetWriter(output_parquet, SCHEMA, compression="snappy") as writer:
+        with ThreadPoolExecutor(max_workers=num_workers) as pool:
+            for chunk_paths in batched(image_paths, chunk_size):
                 results = pool.map(worker_fn, chunk_paths)
 
                 filenames: list[str] = []
@@ -162,13 +130,12 @@ def main() -> None:
                     writer.write_table(batch_table)
                     written_count += len(filenames)
 
-                print(
+                typer.echo(
                     f"Progress: {written_count + skipped_count}/{total_found} "
                     f"(written: {written_count}, skipped: {skipped_count})"
                 )
 
-    print(f"Done. Saved {written_count} images to {args.output_parquet}")
-
-
-if __name__ == "__main__":
-    main()
+    typer.echo(
+        f"Done. rows in: {total_found}, rows out: {written_count}, "
+        f"skipped: {skipped_count}, output: {output_parquet}"
+    )

@@ -2,7 +2,7 @@
 
 Samples page images from the NARA Revolutionary War pension files dataset on
 Hugging Face, writes sample_data/catalog.csv, and downloads resized copies of
-each page into sample_data/images/.
+each page into sample_data/example_pension_files/.
 
 Usage (from anywhere; paths are resolved relative to the repo root):
     python scripts/make_sample_data.py
