@@ -37,7 +37,9 @@ def image_to_hf(pil_img: Image.Image, path_str: str, quality: int = 90) -> dict:
 def hf_to_image(value) -> Image.Image:
     """Inverse of image_to_hf. Also accepts raw bytes, so exports from embedding-atlas decode."""
     if isinstance(value, dict):
-        value = value["bytes"]
+        value = value.get("bytes")
+    if value is None:
+        raise ValueError("missing image bytes")
     return Image.open(BytesIO(bytes(value))).convert("RGB")
 
 
