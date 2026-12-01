@@ -121,7 +121,7 @@ sample_data/
 
 **What the two modes exercise**
 
-- **Default mode** gives 512 px JPGs, which already match `image_parquet`'s default `--max-size`. This is the fastest path for checking the pipeline end to end.
+- **Default mode** gives 512 px JPGs, which already match `image_parquet`'s default `--max-dimension`. This is the fastest path for checking the pipeline end to end.
 - **`--example` mode** gives a directory of mixed formats (JPEG, PNG, LZW-compressed TIFF, lossy JPEG 2000) at sizes above 512 px, so `image_parquet` actually has to decode each format and downscale.
 - **Clustering check:** the two sampled sets (first pages vs. other pages) are the only built-in grouping. First pages of pension files often share a layout (for example, a jacket or cover sheet), so they may gather in their own region, but this is a weaker signal than visually distinct categories. Treat `first_page` vs. `cluster` as a rough sanity check, not a pass/fail test. With the default 500 per set, there are more than enough points for UMAP's 15 neighbors and HDBSCAN's minimum cluster size.
 
@@ -173,9 +173,10 @@ atlas_prep/
 **Decisions**
 
 - CLI framework: **Typer** (readable type-hinted signatures, free `--help`).
-- Install with `uv` or `pip install -e .`; expose the `atlas_prep` entry point via `[project.scripts]`.
+- Install with `mamba`/`conda` (recommended: `mamba create -n atlas_prep -c conda-forge python=3.12 libvips pyvips`, then `pip install -e .`), or with `uv` / `pip install -e ".[binary]"`; expose the `atlas_prep` entry point via `[project.scripts]`.
 - Python ≥ 3.10.
-- Dependencies: `typer`, `pandas`, `pyarrow`, `pillow`, `requests`, `numpy`, `onnxruntime`, `umap-learn`, `scikit-learn>=1.3` (for `sklearn.cluster.HDBSCAN`), `tqdm`.
+- Dependencies: `typer`, `pandas`, `pyarrow`, `pillow`, `requests`, `numpy`, `onnxruntime`, `umap-learn`, `scikit-learn>=1.3` (for `sklearn.cluster.HDBSCAN`), `tqdm`, `pyvips` (plus optional `binary` extra for `pyvips[binary]`).
+- `pyvips` needs the **libvips** shared library. The optional `[binary]` extra (`pyvips[binary]`) bundles it for pip/uv installs (no JPEG 2000 support); conda users get it from conda-forge (`libvips`), which reads JP2 too. If neither works, install it with `brew install vips` or `apt install libvips-dev`. Import pyvips lazily so `--help` works without libvips. The README must carry these install instructions.
 - `scripts/make_sample_data.py` uses `polars` and `huggingface_hub`, which are **not** package dependencies; install them separately (`pip install polars huggingface_hub requests pillow`) when building the sample data.
 - `embedding-atlas` is **not** a dependency. It is installed separately by the user (`pip install embedding-atlas` or `uvx embedding-atlas`). Keeping them decoupled is the point.
 - Subcommand names use underscores to match the pipeline diagram: `atlas_prep image_parquet ...`. (Typer converts underscores to hyphens by default; set the command name explicitly so both work, or just pick one and document it.)
@@ -222,28 +223,25 @@ atlas_prep image_parquet ./photos -o images.parquet --thumbnail-dir ./thumbs
 | `INPUT` (positional) | required | A directory, or a `.csv` / `.parquet` file. |
 | `-o, --output` | required | Output Parquet path. |
 | `--image-column` | `image_url` | Column holding URLs or paths (table input only). |
-| `--max-size` | `512` | Longest side in pixels after resizing; aspect ratio preserved. Images smaller than this are not upscaled. |
+| `--max-dimension` | `512` | Longest side in pixels after resizing; aspect ratio preserved. Images smaller than this are not upscaled. |
 | `--recursive / --no-recursive` | `--recursive` | Walk subdirectories (directory input only). |
 | `--thumbnail-dir` | none | If set, also save each resized image as a `.jpg` here. |
-| `--quality` | `90` | JPEG quality for the stored and thumbnail images. |
+| `--jpg-q` | `80` | JPEG quality (1-100) for the stored and thumbnail images. |
+| `--chunk-size` | `250` | Images per Parquet row group / progress line. |
+| `--num-workers` | `4` | Worker threads for image processing. |
 
 **Behavior**
 
 1. **Collect sources.**
-   - Directory: glob for `.jpg`, `.jpeg`, `.png`, `.jp2`, `.tif`, `.tiff` (case-insensitive), sorted for stable ordering. (`.png` is needed for the `--example` sample data.)
+   - Directory: glob for `.jpg`, `.jpeg`, `.png`, `.jp2`, `.j2k`, `.tif`, `.tiff` (case-insensitive), sorted for stable ordering. (`.png` is needed for the `--example` sample data.)
    - Table: read with `read_table`, take values from `--image-column`. Values starting with `http://` or `https://` are URLs; anything else is a local path, resolved relative to the table file's directory if not absolute.
-2. **Load each image.**
-   - URLs: `requests.get(url, timeout=30)`, then open from bytes.
-   - Pillow handles JPG and TIFF natively; JPEG 2000 needs Pillow built with OpenJPEG (the standard PyPI wheels include it).
-   - Multi-page TIFF: use the first frame.
-   - Normalize mode: convert to RGB (handles 16-bit TIFF, grayscale, CMYK, RGBA). For 16-bit TIFFs, a simple `img.convert("RGB")` may look washed out; acceptable for v0.1, note it in the README.
-3. **Resize** with `img.thumbnail((max_size, max_size), Image.LANCZOS)`.
-4. **Re-encode** as JPEG into the HF struct: `{"bytes": <jpeg bytes>, "path": <original filename>}`.
-5. **Thumbnails** (optional): save the same resized JPEG to `thumbnail_dir/<id>_<stem>.jpg` (the id prefix avoids name collisions).
-6. **Failures:** if an image can't be fetched or decoded, print a warning with the source and skip it. Do not abort.
-7. **Output columns:** `id`, `image`, `filepath`, `width`, `height`, plus all original columns when the input was a table. Assign `id` *after* dropping failures so it stays 0..N-1.
+2. **Load and resize** with **pyvips** (libvips): `pyvips.Image.thumbnail(path, max_dimension, height=max_dimension, size="down")`, which decodes and shrinks in one pass (shrink-on-load), so large TIFF and JPEG 2000 scans use little RAM. libvips handles JPG, PNG, TIFF (first page) and JP2 natively, **but the pip-bundled libvips (`pyvips[binary]`) has no JPEG 2000 support**; the conda-forge libvips does. Use the conda install if the input has `.jp2` files. Images smaller than the limit are not upscaled. Alpha is flattened onto white, and images with more than 3 bands are converted to sRGB. For URL input: `requests.get(url, timeout=30)`, then `pyvips.Image.thumbnail_buffer`.
+3. **Re-encode** as JPEG into the image column. The column is the Hugging Face struct `{"bytes": <jpeg bytes>, "path": <original filename>}`.
+4. **Thumbnails** (optional): save the same resized JPEG to `thumbnail_dir/<id>_<stem>.jpg` (the id prefix avoids name collisions).
+5. **Failures:** if an image can't be fetched or decoded, print a warning with the source to stderr and skip it. Do not abort.
+6. **Output columns:** `id`, `image`, `filepath`, `width`, `height`, plus all original columns when the input was a table. Assign `id` *after* dropping failures so it stays 0..N-1. `filepath` is the path relative to the input directory (directory input) or the value from `--image-column` (table input). Input columns that clash with these names are renamed with an `orig_` prefix.
 
-**Keep it simple:** process sequentially with a `tqdm` progress bar. Parallel downloads are a future improvement.
+**Implementation:** images are processed in chunks of `--chunk-size` through a `ThreadPoolExecutor` (`--num-workers`), and each chunk is flushed to Parquet with `pq.ParquetWriter` as a row group, so memory stays bounded. Progress is printed once per chunk. `pyvips` is imported lazily so `--help` works without libvips (see Milestone 0 for install instructions).
 
 **Done when**
 

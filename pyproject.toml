@@ -22,6 +22,9 @@ dependencies = [
     "pyvips",
 ]
 
+[project.optional-dependencies]
+binary = ["pyvips[binary]"]
+
 [project.scripts]
 atlas_prep = "atlas_prep.cli:app"
 
