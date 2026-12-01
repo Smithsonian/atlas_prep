@@ -33,6 +33,22 @@ atlas_prep --help
 
 Subcommands (underscores, not hyphens): `image_parquet`, `image_embed_onnx`, `cluster_embeds`, `image_cluster_map`.
 
+## DINOv3 ONNX model (`image_embed_onnx`)
+
+`image_embed_onnx` defaults to the 4-bit weight-quantized (**Q4**) **DINOv3 ViT-B/16** export (768-dim) from [`onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX`](https://huggingface.co/onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX) (~56 MB, subject to Meta's [`dinov3-license`](https://huggingface.co/facebook/dinov3-vitb16-pretrain-lvd1689m/blob/main/LICENSE.md)). Unlike the repo's INT8 `model_quantized.onnx` (which applies per-tensor dynamic activation quantization across the batch and introduces batch-dependent embedding drift on DINOv3's activation outliers), `model_q4.onnx` keeps activations in FP32 and produces batch-invariant embeddings.
+
+Because the export stores weights in a companion `.onnx_data` file referenced by filename, download **both** files into `models/dinov3_vitb16/` (gitignored):
+
+```bash
+mkdir -p models/dinov3_vitb16
+curl -fL https://huggingface.co/onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX/resolve/main/onnx/model_q4.onnx \
+  -o models/dinov3_vitb16/model_q4.onnx
+curl -fL https://huggingface.co/onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX/resolve/main/onnx/model_q4.onnx_data \
+  -o models/dinov3_vitb16/model_q4.onnx_data
+```
+
+Preprocessing matches `DINOv3ViTImageProcessorFast`: direct bilinear resize to 224×224 (no center crop, preserving full page edges/margins), rescale to `[0, 1]`, ImageNet mean/std normalization, `pooler_output` (or `last_hidden_state[:, 0, :]`), and L2 normalization. Other DINOv3 ONNX variants (such as FP32 `model.onnx` or ViT-S/16) can be passed via `--model`.
+
 ## Sample data
 
 ```bash

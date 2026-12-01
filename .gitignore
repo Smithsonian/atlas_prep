@@ -7,3 +7,8 @@ out/
 *.parquet
 /*.png
 thumbs/
+
+# Model weights
+models/
+*.onnx
+*.onnx_data

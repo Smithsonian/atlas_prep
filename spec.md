@@ -192,10 +192,10 @@ atlas_prep/
 
 **Done when**
 
-- [ ] `atlas_prep --help` lists the four subcommands.
-- [ ] `atlas_prep image_parquet --help` (and the others) run without error, even though they do nothing yet.
-- [ ] `python scripts/make_sample_data.py --samples 50` builds `sample_data/example_pension_files/` and `sample_data/catalog.csv` as described in the Sample data section, and `git status` stays clean afterward.
-- [ ] `python scripts/make_sample_data.py --samples 50 --example` also writes `sample_data/example_manifest.csv`, and `sample_data/example_pension_files/` contains a mix of `.jpg`, `.png`, `.tif`, and `.jp2` files.
+- [x] `atlas_prep --help` lists the four subcommands.
+- [x] `atlas_prep image_parquet --help` (and the others) run without error, even though they do nothing yet.
+- [x] `python scripts/make_sample_data.py --samples 50` builds `sample_data/example_pension_files/` and `sample_data/catalog.csv` as described in the Sample data section, and `git status` stays clean afterward.
+- [x] `python scripts/make_sample_data.py --samples 50 --example` also writes `sample_data/example_manifest.csv`, and `sample_data/example_pension_files/` contains a mix of `.jpg`, `.png`, `.tif`, and `.jp2` files.
 
 ---
 
@@ -245,11 +245,11 @@ atlas_prep image_parquet ./photos -o images.parquet --thumbnail-dir ./thumbs
 
 **Done when**
 
-- [ ] `sample_data/example_pension_files/` built with `--example` (a mix of JPG, PNG, JP2, and TIFF) produces a Parquet with one row per image, all resized to at most 512 px.
-- [ ] `sample_data/catalog.csv` with `--image-column pageImageURL` works, and `NAID`, `pageObjectId`, and `first_page` appear in the output.
-- [ ] A deliberately broken file (made by hand; see Sample data) is skipped with a warning.
-- [ ] `--thumbnail-dir` writes viewable JPEGs.
-- [ ] **Handoff check:** `embedding-atlas images.parquet --image image` opens and shows images (embedding-atlas will compute its own embeddings and projection here, which is fine).
+- [x] `sample_data/example_pension_files/` built with `--example` (a mix of JPG, PNG, JP2, and TIFF) produces a Parquet with one row per image, all resized to at most 512 px.
+- [x] `sample_data/catalog.csv` with `--image-column pageImageURL` works, and `NAID`, `pageObjectId`, and `first_page` appear in the output.
+- [x] A deliberately broken file (made by hand; see Sample data) is skipped with a warning.
+- [x] `--thumbnail-dir` writes viewable JPEGs.
+- [x] **Handoff check:** `embedding-atlas images.parquet --image image` opens and shows images (embedding-atlas will compute its own embeddings and projection here, which is fine).
 
 ---
 
@@ -295,7 +295,7 @@ atlas_prep image_cluster_map clustered.parquet -o map.png --canvas-size 6000 --t
 
 1. Read the Parquet. Check that the image, x, and y columns exist; the cluster column is optional.
 2. Accept images either as the HF struct (`{"bytes", "path"}`) or as raw bytes, so files that went through embedding-atlas still decode. Put this tolerance in `io.hf_to_image` so every subcommand benefits.
-3. Min-max scale x/y into the canvas, with a margin of `thumb_size` on every side so edge thumbnails aren't clipped. Flip y so the map's orientation matches embedding-atlas (screen y points down).
+3. Scale x/y isotropically into the canvas (preserving aspect ratio and centering the shorter axis), with a margin of `thumb_size` on every side so edge thumbnails aren't clipped. Flip y so the map's orientation matches embedding-atlas (screen y points down).
 4. **Draw order** (when clusters are present): noise points (`cluster == -1`) first, then the rest sorted by `cluster_probability` ascending if that column exists, so the most confident members end up on top where images overlap. Without clusters, draw in row order.
 5. For each row: decode the image, `thumbnail((thumb_size, thumb_size))`, optionally draw a 2–3 px border in the cluster's color (noise in light gray), and paste it centered on its point.
 6. Cluster colors: cycle through a fixed qualitative palette (a hard-coded list of hex colors avoids a matplotlib dependency). Clusters from embedding-atlas may be strings rather than ints; map each distinct value to a palette color either way.
@@ -309,10 +309,10 @@ atlas_prep image_cluster_map clustered.parquet -o map.png --canvas-size 6000 --t
 
 **Done when**
 
-- [ ] A Parquet exported from the Embedding Atlas viewer renders to a PNG whose layout visibly matches what was on screen.
-- [ ] Output matches the existing notebook's output closely enough on the same input.
-- [ ] Missing cluster column works (no borders, no crash).
-- [ ] A few thousand images render in a reasonable time on a laptop (sequential is fine).
+- [x] A Parquet exported from the Embedding Atlas viewer renders to a PNG whose layout visibly matches what was on screen.
+- [x] Output matches the existing notebook's output closely enough on the same input.
+- [x] Missing cluster column works (no borders, no crash).
+- [x] A few thousand images render in a reasonable time on a laptop (sequential is fine).
 
 ---
 
@@ -323,7 +323,8 @@ atlas_prep image_cluster_map clustered.parquet -o map.png --canvas-size 6000 --t
 **Usage**
 
 ```bash
-atlas_prep image_embed_onnx images.parquet -o embedded.parquet --model ./models/dinov3_vits16.onnx
+atlas_prep image_embed_onnx images.parquet -o embedded.parquet
+atlas_prep image_embed_onnx images.parquet -o embedded.parquet --model models/dinov3_vitb16/model_q4.onnx
 ```
 
 **Arguments and options**
@@ -332,20 +333,20 @@ atlas_prep image_embed_onnx images.parquet -o embedded.parquet --model ./models/
 |---|---|---|
 | `INPUT` | required | Parquet with an `image` column. |
 | `-o, --output` | required | Output Parquet path. |
-| `--model` | `models/dinov3.onnx` | Path to the DINOv3 `.onnx` file. The model family is hard-coded; only the file location is configurable. |
+| `--model` | `models/dinov3_vitb16/model_q4.onnx` | Path to the DINOv3 `.onnx` file. The model family is hard-coded; only the file location is configurable. |
 | `--image-column` | `image` | Column to read images from. |
 | `--batch-size` | `32` | Images per inference call. |
 
 **Model notes**
 
-- Use a pre-exported ONNX DINOv3 (e.g. one of the `onnx-community` DINOv3 ViT exports on Hugging Face) or export one yourself with `optimum`. Document in the README exactly which file was used and where it came from; DINOv3 weights carry their own license terms.
-- On first implementation, print the model's input and output names/shapes (`session.get_inputs()`, `session.get_outputs()`) and hard-code the right ones. Expect an input like `pixel_values` `[batch, 3, 224, 224]` and outputs like `last_hidden_state` and/or `pooler_output`.
+- Default model: 4-bit weight-quantized (Q4) DINOv3 ViT-B/16 (`onnx/model_q4.onnx` + external weights `onnx/model_q4.onnx_data`, ~56 MB, 768-dim) from [`onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX`](https://huggingface.co/onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX), subject to Meta's `dinov3-license`. Chosen over the repo's INT8 `model_quantized.onnx` because Q4 keeps activations in FP32 (avoiding batch-dependent drift from per-tensor dynamic activation quantization on DINOv3 outliers). Documented in `README.md`; `models/` is gitignored.
+- Model signature: input `pixel_values` `[batch, 3, H, W]` (`float32`), outputs `last_hidden_state` `[batch, (H//16)*(W//16)+5, 768]` and `pooler_output` `[batch, 768]`.
 
 **Behavior**
 
 1. Load the model with `onnxruntime.InferenceSession(model, providers=["CPUExecutionProvider"])`. (GPU/CoreML providers are a future flag.)
-2. **Preprocess** each image to match DINOv3's training:
-   - Resize shortest side to 256, center-crop 224×224 (or resize directly to 224×224; pick one, document it).
+2. **Preprocess** each image to match `DINOv3ViTImageProcessorFast`:
+   - Direct bilinear resize to 224×224 (no center crop, preserving full page edges/margins).
    - Scale to [0, 1], normalize with ImageNet mean `[0.485, 0.456, 0.406]` and std `[0.229, 0.224, 0.225]`.
    - Transpose to CHW, stack into a float32 batch.
 3. **Run** batches through the session.
@@ -355,10 +356,10 @@ atlas_prep image_embed_onnx images.parquet -o embedded.parquet --model ./models/
 
 **Done when**
 
-- [ ] Output has the same row count as input, plus an `image_embedding` column of fixed length (e.g. 384 for ViT-S/16, 768 for ViT-B/16).
-- [ ] Vectors have unit norm.
-- [ ] Sanity check: near-duplicate images have cosine similarity close to 1, unrelated images noticeably lower.
-- [ ] **Handoff check:** `embedding-atlas embedded.parquet --image image --vector image_embedding` opens and uses *your* embeddings (it runs its own UMAP on them).
+- [x] Output has the same row count as input, plus an `image_embedding` column of fixed length (e.g. 384 for ViT-S/16, 768 for ViT-B/16).
+- [x] Vectors have unit norm.
+- [x] Sanity check: near-duplicate images have cosine similarity close to 1, unrelated images noticeably lower.
+- [x] **Handoff check:** `embedding-atlas embedded.parquet --image image --vector image_embedding` opens and uses *your* embeddings (it runs its own UMAP on them).
 
 ---
 
@@ -440,7 +441,7 @@ Before relying on these, confirm the flags against `embedding-atlas --help` for 
 ## Open questions to settle as you go
 
 1. HDBSCAN input: 2D UMAP (recommended default) vs. raw embeddings vs. a higher-dim UMAP. See Milestone 3.
-2. Embedding preprocessing: center crop vs. direct resize for non-square images.
-3. Which exact DINOv3 ONNX file (size, source, license) becomes the documented default.
-4. Exact column names and image encoding in Embedding Atlas viewer exports (check once, then lock in the `image_cluster_map` defaults).
-5. Whether `image_parquet` should store JPEG (smaller files) or PNG (lossless) bytes. Spec assumes JPEG.
+2. ~~Embedding preprocessing: center crop vs. direct resize for non-square images.~~ — **Settled:** direct bilinear resize to 224×224 (no center crop), preserving full page margins and matching `DINOv3ViTImageProcessorFast`.
+3. ~~Which exact DINOv3 ONNX file (size, source, license) becomes the documented default.~~ — **Settled:** `onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX` Q4 (`onnx/model_q4.onnx` + `onnx/model_q4.onnx_data`, ~56 MB, 768-dim, `dinov3-license`), stored under `models/dinov3_vitb16/`.
+4. ~~Exact column names and image encoding in Embedding Atlas viewer exports~~ — **Settled:** `embedding-atlas` defaults to `projection_x` / `projection_y` and preserves the `image` column (`STRUCT(bytes, path)` or raw bytes) in Parquet exports.
+5. ~~Whether `image_parquet` should store JPEG (smaller files) or PNG (lossless) bytes.~~ — **Settled:** JPEG (`--jpg-q`, default 80).
