@@ -175,7 +175,7 @@ atlas_prep/
 - CLI framework: **Typer** (readable type-hinted signatures, free `--help`).
 - Install with `mamba`/`conda` (recommended: `mamba create -n atlas_prep -c conda-forge python=3.12 libvips pyvips`, then `pip install -e .`), or with `uv` / `pip install -e ".[binary]"`; expose the `atlas_prep` entry point via `[project.scripts]`.
 - Python ≥ 3.10.
-- Dependencies: `typer`, `pandas`, `pyarrow`, `pillow`, `requests`, `numpy`, `onnxruntime`, `umap-learn`, `scikit-learn>=1.3` (for `sklearn.cluster.HDBSCAN`), `tqdm`, `pyvips` (plus optional `binary` extra for `pyvips[binary]`).
+- Dependencies: `typer`, `pandas`, `pyarrow`, `pillow`, `requests`, `numpy`, `onnxruntime`, `umap-learn>=0.6.0`, `scikit-learn>=1.3` (for `sklearn.cluster.HDBSCAN`), `tqdm`, `pyvips` (plus optional `binary` extra for `pyvips[binary]` and `rinnd` extra for `umap-learn[rinnd]`).
 - `pyvips` needs the **libvips** shared library. The optional `[binary]` extra (`pyvips[binary]`) bundles it for pip/uv installs (no JPEG 2000 support); conda users get it from conda-forge (`libvips`), which reads JP2 too. If neither works, install it with `brew install vips` or `apt install libvips-dev`. Import pyvips lazily so `--help` works without libvips. The README must carry these install instructions.
 - `scripts/make_sample_data.py` uses `polars` and `huggingface_hub`, which are **not** package dependencies; install them separately (`pip install polars huggingface_hub requests pillow`) when building the sample data.
 - `embedding-atlas` is **not** a dependency. It is installed separately by the user (`pip install embedding-atlas` or `uvx embedding-atlas`). Keeping them decoupled is the point.
@@ -382,14 +382,14 @@ atlas_prep cluster_embeds embedded.parquet -o clustered.parquet --random-seed 42
 | `--random-seed` | `42` | Passed to UMAP for reproducibility. |
 | `--n-neighbors-out` | `15` | How many neighbors to store in the `neighbors` column. |
 
-That is the full parameter surface for v0.1. UMAP and HDBSCAN use library defaults.
+That is the full parameter surface for v0.1. UMAP uses the 0.6 pipeline (`compatibility_layout=False`); HDBSCAN uses library defaults (`copy=True`).
 
 **Behavior**
 
 1. Stack `image_embedding` into an `(N, D)` float32 array.
-2. **Projection:** `umap.UMAP(random_state=seed).fit_transform(X)` → `projection_x`, `projection_y`. Note: setting `random_state` makes UMAP single-threaded. That's slower but expected.
-3. **Neighbors:** `sklearn.neighbors.NearestNeighbors(n_neighbors=k+1, metric="cosine")` on the embeddings. Drop each point's self-match, then store `{"ids": [...], "distances": [...]}` per row, where ids are values from the `id` column.
-4. **Clustering:** `sklearn.cluster.HDBSCAN()` with defaults → `cluster` (from `labels_`) and `cluster_probability` (from `probabilities_`).
+2. **Projection:** `umap.UMAP(random_state=seed, compatibility_layout=False).fit_transform(X)` → `projection_x`, `projection_y`. Opting into `compatibility_layout=False` enables UMAP 0.6's recursive initialization and Adam optimizer, keeps seeded runs multi-threaded and bit-for-bit reproducible, avoids 0.6's transition `FutureWarning`, and automatically uses the optional RINND neighbor backend (`pip install -e ".[rinnd]"`) for dense `float32` datasets with ≥ 4,096 rows.
+3. **Neighbors:** `sklearn.neighbors.NearestNeighbors(n_neighbors=k+1, metric="cosine")` on the embeddings. Drop each point's self-match (explicitly excluding the row's own index so exact duplicates still work), then store `{"ids": [...], "distances": [...]}` per row, where ids are values from the `id` column.
+4. **Clustering:** `sklearn.cluster.HDBSCAN(copy=True)` with defaults → `cluster` (from `labels_`) and `cluster_probability` (from `probabilities_`).
 5. Print a short summary: number of clusters, number of noise points.
 
 **Decision to make (flagged for v0.1):** run HDBSCAN on what?
@@ -402,11 +402,11 @@ That is the full parameter surface for v0.1. UMAP and HDBSCAN use library defaul
 
 **Done when**
 
-- [ ] Output has `projection_x`, `projection_y`, `neighbors`, `cluster`, `cluster_probability`, plus all input columns.
-- [ ] Running twice with the same seed gives identical `projection_x` / `projection_y`.
-- [ ] Neighbor ids never include the row's own id.
-- [ ] **Handoff check:** `embedding-atlas clustered.parquet --image image --x projection_x --y projection_y --neighbors neighbors` opens, uses your layout, shows neighbors on selection, and lets you color by `cluster`.
-- [ ] `atlas_prep image_cluster_map clustered.parquet -o map.png` works with no extra flags.
+- [x] Output has `projection_x`, `projection_y`, `neighbors`, `cluster`, `cluster_probability`, plus all input columns.
+- [x] Running twice with the same seed gives identical `projection_x` / `projection_y`.
+- [x] Neighbor ids never include the row's own id.
+- [x] **Handoff check:** `embedding-atlas clustered.parquet --image image --x projection_x --y projection_y --neighbors neighbors` opens, uses your layout, shows neighbors on selection, and lets you color by `cluster`.
+- [x] `atlas_prep image_cluster_map clustered.parquet -o map.png` works with no extra flags.
 
 ---
 
@@ -440,7 +440,7 @@ Before relying on these, confirm the flags against `embedding-atlas --help` for 
 
 ## Open questions to settle as you go
 
-1. HDBSCAN input: 2D UMAP (recommended default) vs. raw embeddings vs. a higher-dim UMAP. See Milestone 3.
+1. ~~HDBSCAN input: 2D UMAP (recommended default) vs. raw embeddings vs. a higher-dim UMAP. See Milestone 3.~~ — **Settled:** 2D UMAP coordinates (`cluster_input = coords`), isolated in a single-line seam in `cluster_embeds.py` for future sweeps.
 2. ~~Embedding preprocessing: center crop vs. direct resize for non-square images.~~ — **Settled:** direct bilinear resize to 224×224 (no center crop), preserving full page margins and matching `DINOv3ViTImageProcessorFast`.
 3. ~~Which exact DINOv3 ONNX file (size, source, license) becomes the documented default.~~ — **Settled:** `onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX` Q4 (`onnx/model_q4.onnx` + `onnx/model_q4.onnx_data`, ~56 MB, 768-dim, `dinov3-license`), stored under `models/dinov3_vitb16/`.
 4. ~~Exact column names and image encoding in Embedding Atlas viewer exports~~ — **Settled:** `embedding-atlas` defaults to `projection_x` / `projection_y` and preserves the `image` column (`STRUCT(bytes, path)` or raw bytes) in Parquet exports.

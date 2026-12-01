@@ -23,6 +23,8 @@ uv pip install -e ".[binary]"
 
 The `[binary]` extra pulls in `pyvips[binary]`, which bundles libvips in the wheel, but that build **cannot read JPEG 2000 (`.jp2`) files**; those are skipped with a warning. Use the conda route (or a system libvips built with OpenJPEG, then `uv pip install -e .`) if you have JP2 inputs. If the bundled wheel doesn't work on your platform, install libvips yourself (`brew install vips`, `apt install libvips-dev`) and `pip install -e .`.
 
+For large datasets (≥ 4,096 images), you can also install the optional `[rinnd]` extra (`pip install -e ".[rinnd]"` or `uv pip install -e ".[binary,rinnd]"`) to enable UMAP 0.6's faster RINND nearest-neighbor backend automatically.
+
 `embedding-atlas` is not a dependency; install it separately (`pip install embedding-atlas`).
 
 ## Usage
